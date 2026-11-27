@@ -32,7 +32,7 @@
 
 ### Основные функции
 
-- Генерация: `gen_keys`, `gen_params`, `gen_i1`, `refresh_i1`, `awg_conf`, `router_conf`, `write_awg_conf`, `write_router_conf` [install-vps.sh:825-1046]
+- Генерация: `gen_keys`, `gen_params`, `gen_i1`, `refresh_i1`, `awg_conf`, `router_conf`, `write_awg_conf`, `write_router_conf` [install-vps.sh:720-921]
 - nftables: `write_nft`, `write_pipe_vars_sh`, `snat_ports_off_awg`, `write_pipe_unit` [install-vps.sh:1053-1213]
 - Транзакция: `txn_begin`, `txn_restore`, `txn_recover`, `txn_commit`, `txn_on_exit`, `rollback_timer_start`, `rollback_timer_stop` [install-vps.sh:1591-1704]
 - SSH: `choose_ssh_port`, `ssh_apply`, `ssh_validate_effective`, `confirm_ssh`, `rollback_ssh`, `ssh_restart` [install-vps.sh:1490-1575, 1757-1766]
@@ -49,8 +49,8 @@
 - MTU Туннеля = min(MTU WAN − (60 + S4), 1380); S4 ≥ 12 при AWG 3.x, иначе ≥ 4; предупреждение, если MTU < 1328 (Steam) [install-vps.sh:auto_mtu, s4_floor, s4_fit, warn_steam_mtu]
 - Случайные порты из 40000–59999, не занятые (`ss`) и не совпадающие с портами других WG/AWG-туннелей; `SSH_PORT ≠ AWG_PORT` [install-vps.sh:pick_port, check_port_available, cmd_install]
 - Ключ PPA, полученный с keyserver, должен иметь отпечаток ровно `PPA_FPR`; существующие `*.sources` с `amnezia/ppa` проверяются на тот же отпечаток, если установлен `gpg` (иначе — предупреждение); `*.list` с `amnezia/ppa` — только предупреждение [install-vps.sh:ppa_add, ppa_key_check]
-- Параметры AWG: JC 4–8, JMIN 40–80, JMAX 300–900, S1/S2 15–150 с `S2 ≠ S1+56`, `S3 ≠ S2+28`; H1–H4 = `1 2 3 4` допустимы только при `HeaderProtectionKey` (AWG ≥ 3), иначе `die` [install-vps.sh:gen_params, awg_check_h]
-- Повторный `install` не меняет `AWG_PROTO`, ключи и параметры AWG (кроме дозаполнения `I1`/`I1_SRV` через `refresh_i1`, если `AWG_PROTO ≥ 2` и `I1_SRV` пуст); только `rotate-keys` поднимает протокол до `AWG_PROTO_NOW` [install-vps.sh:cmd_install, refresh_i1, cmd_rotate_keys]
+- Параметры AWG: JC 4–8, JMIN 40–80, JMAX 300–900, S1/S2 15–150 с `S2 ≠ S1+56`, `S3 ≠ S2+28`; при AWG ≥ 3 — `S1 = S2 = S3 = S4` (12–27, по MTU); H1–H4 = `1 2 3 4` допустимы только при `HeaderProtectionKey` (AWG ≥ 3), иначе `die` [install-vps.sh:gen_params, awg_check_h]
+- Повторный `install` не меняет `AWG_PROTO`, ключи и параметры AWG (кроме замены `I1`/`I1_SRV` на STUN Binding Request через `refresh_i1`, если `AWG_PROTO ≥ 2` и они другие); только `rotate-keys` поднимает протокол до `AWG_PROTO_NOW` [install-vps.sh:cmd_install, refresh_i1, cmd_rotate_keys]
 - Первая установка отказывается перезаписать чужой `awg0.conf` без первой строки `# Труба:` [install-vps.sh:check_foreign_awg_conf]
 - Пока порт SSH не подтверждён (`SSH_CONFIRMED != 1`) и нет `--no-confirm`, требуется `/dev/tty` и реальный файл скрипта (`bash <(curl …)` отвергается); подтверждение — только литерал `yes` за 120 с. Повторный `install` с уже подтверждённым портом этого не требует [install-vps.sh:cmd_install, confirm_ssh]
 - Таймер отката запускается только в окне подтверждения SSH (порт не подтверждён, есть запасные порты — `SSH_FALLBACK` или те, что sshd слушает сейчас, — и нет `--no-confirm`): он запускает копию скрипта из `/etc/truba/txn/install-vps.sh` через `systemd-run --on-active=180s`, поэтому откат сработает, даже если установщик убит вместе с SSH-сессией. При `--no-confirm` и в `rotate-keys` защищает только EXIT-trap [install-vps.sh:cmd_install, rollback_timer_start]
