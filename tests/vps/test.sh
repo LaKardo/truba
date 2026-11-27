@@ -107,6 +107,27 @@ grep -q "итоговое PermitRootLogin yes" <<< "$out" && grep -q "05-hoster.
 sshd() { [ "$1" = -T ] && printf '%s\n' 'passwordauthentication yes' 'kbdinteractiveauthentication no' 'permitrootlogin prohibit-password'; return 0; }
 out=$( (ssh_validate_effective) 2>&1 )
 grep -q "итоговое PasswordAuthentication yes" <<< "$out" && ok "SSH: вход по паролю — ошибка" || fail "SSH: пароль: $out"
+# Файл хостера раньше файла Трубы: его строки комментируются, строки после Match и файлы позже — нет.
+printf 'Port 22\nPasswordAuthentication yes\n  permitrootlogin=yes\nMatch User bob\n\tPasswordAuthentication yes\n' > "$T/sshd.d/01-vps.conf"
+printf 'PasswordAuthentication yes\n' > "$T/sshd.d/50-cloud-init.conf"
+rm -f "$T/sshd.d/05-hoster.conf"; chmod 600 "$T/sshd.d/01-vps.conf"
+sshd() { [ "$1" = -T ] && printf '%s\n' 'passwordauthentication no' 'kbdinteractiveauthentication no' 'permitrootlogin prohibit-password'; return 0; }
+restarts=0; ssh_restart() { restarts=$((restarts + 1)); }
+SSHD_DROPIN="$T/sshd.d/10-truba.conf"
+ssh_apply 52222 >/dev/null
+[ "$(cat "$T/sshd.d/01-vps.conf")" = $'Port 22\n#truba# PasswordAuthentication yes\n#truba#   permitrootlogin=yes\nMatch User bob\n\tPasswordAuthentication yes' ] \
+	&& [ "$(cat "$T/sshd.d/50-cloud-init.conf")" = 'PasswordAuthentication yes' ] && [ "$(stat -c %a "$T/sshd.d/01-vps.conf")" = 600 ] \
+	&& ok "SSH: перекрывающие строки в файле хостера раньше файла Трубы закомментированы" || fail "SSH: файл хостера: $(cat "$T/sshd.d/01-vps.conf")"
+# Повтор при готовом файле Трубы: правка чужого файла тоже перезапускает sshd; без правок — нет.
+printf 'PasswordAuthentication yes\n' > "$T/sshd.d/02-more.conf"; restarts=0
+ssh_apply 52222 >/dev/null; r1=$restarts; ssh_apply 52222 >/dev/null
+[ "$r1" = 1 ] && [ "$restarts" = 1 ] && [ "$(grep -c '^#truba# ' "$T/sshd.d/01-vps.conf")" = 2 ] \
+	&& ok "SSH: правка файла хостера перезапускает sshd, повторный запуск ничего не меняет" || fail "SSH: повтор: перезапусков $r1/$restarts"
+ssh_reshadow
+[ "$(cat "$T/sshd.d/01-vps.conf")" = $'Port 22\nPasswordAuthentication yes\n  permitrootlogin=yes\nMatch User bob\n\tPasswordAuthentication yes' ] \
+	&& [ "$(cat "$T/sshd.d/02-more.conf")" = 'PasswordAuthentication yes' ] \
+	&& ok "SSH: uninstall и откат возвращают строки хостера" || fail "SSH: возврат строк: $(cat "$T/sshd.d/01-vps.conf")"
+SSHD_DROPIN=/etc/ssh/sshd_config.d/10-truba.conf
 SSHD_CONFIG=/etc/ssh/sshd_config
 unset -f sshd ssh_restart systemctl
 # Возвращаем функцию скрипта после подмены.
@@ -117,9 +138,10 @@ command -v sshd >/dev/null || apt-get install -y -qq openssh-server >/dev/null 2
 	ssh-keygen -A >/dev/null 2>&1; mkdir -p /run/sshd
 	SSHD_DROPIN=/etc/ssh/sshd_config.d/10-truba.conf
 	ssh_restart() { :; }
-	ssh_apply 52222 && ok "SSH: настоящий sshd $(sshd -V 2>&1 | head -1 | cut -d, -f1) принимает настройки Трубы"
+	printf 'PasswordAuthentication yes\nPermitRootLogin yes\n' > /etc/ssh/sshd_config.d/01-vps.conf
+	ssh_apply 52222 >/dev/null && ok "SSH: настоящий sshd $(sshd -V 2>&1 | head -1 | cut -d, -f1) принимает настройки Трубы"
 ) || fail "SSH: настоящий sshd: $(sshd -T 2>&1 | grep -E '^(permitrootlogin|passwordauthentication|kbdinteractive)')"
-rm -f /etc/ssh/sshd_config.d/10-truba.conf
+rm -f /etc/ssh/sshd_config.d/10-truba.conf /etc/ssh/sshd_config.d/01-vps.conf
 
 # Запись файлов: права явные и у нового файла, и у прежнего; глобальный umask не меняется.
 umask 022

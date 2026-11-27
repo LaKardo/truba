@@ -1390,7 +1390,46 @@ sshd_expect() {
 	local effective=$1 key=$2 want=$3 name=$4 got
 	got=$(awk -v k="${key,,}" '$1 == k { print $2; exit }' <<< "$effective")
 	[[ $got =~ ^($want)$ ]] && return 0
-	die "sshd: итоговое $name ${got:-не задано} вместо нужного Трубе — задано в: $(sshd_option_files "$name"). Уберите строку из файла раньше $SSHD_DROPIN или переименуйте его"
+	die "sshd: итоговое $name ${got:-не задано} вместо нужного Трубе — задано в: $(sshd_option_files "$name"). Уберите строку из этих файлов или из блока Match"
+}
+
+# Файлы хостера в sshd_config.d, которые по имени идут раньше файла Трубы (например, 01-vps.conf
+# с PasswordAuthentication yes), перекрывают её настройки: sshd берёт первое значение. Такие строки
+# комментируются меткой SSHD_MARK — по ней их возвращают uninstall и откат. Строки после Match
+# действуют не на всех и итоговое значение не меняют — они остаются.
+SSHD_MARK='#truba# '
+SSHD_SHADOW_RE='^[ \t]*(passwordauthentication|kbdinteractiveauthentication|challengeresponseauthentication|permitrootlogin)([ \t=]|$)'
+
+ssh_unshadow() {
+	local f me=${SSHD_DROPIN##*/} mode LC_ALL=C
+	SSHD_UNSHADOWED=0
+	for f in "${SSHD_DROPIN%/*}"/*.conf; do
+		[ -f "$f" ] || continue
+		[[ ${f##*/} < $me ]] || continue
+		awk -v re="$SSHD_SHADOW_RE" '
+			{ l = tolower($0) }
+			l ~ /^[ \t]*match[ \t]/ { exit }
+			l ~ re { found = 1; exit }
+			END { exit !found }' "$f" || continue
+		mode=$(stat -c %a "$f")
+		put_file "$mode" "$f" < <(awk -v re="$SSHD_SHADOW_RE" -v mark="$SSHD_MARK" '
+			{ l = tolower($0) }
+			l ~ /^[ \t]*match[ \t]/ { m = 1 }
+			!m && l ~ re { print mark $0; next }
+			{ print }' "$f")
+		SSHD_UNSHADOWED=1
+		say "SSH: в $f закомментированы строки входа по паролю и входа root — они перекрывали настройки Трубы (метка «${SSHD_MARK% }»)"
+	done
+}
+
+# Возврат строк, закомментированных ssh_unshadow.
+ssh_reshadow() {
+	local f
+	for f in "${SSHD_DROPIN%/*}"/*.conf; do
+		[ -f "$f" ] || continue
+		grep -qF -- "$SSHD_MARK" "$f" || continue
+		sed -i "s/^$SSHD_MARK//" "$f" || warn "не удалось вернуть строки в $f"
+	done
 }
 
 ssh_validate_effective() {
@@ -1404,6 +1443,7 @@ ssh_validate_effective() {
 
 ssh_apply() {
 	local p
+	ssh_unshadow
 	put_file 644 "$SSHD_DROPIN" < <(
 		echo "# Труба: SSH самого VPS на высоком порту, вход только по ключу"
 		for p in "$@"; do echo "Port $p"; done
@@ -1416,7 +1456,7 @@ ssh_apply() {
 	)
 	sshd -t || die "конфиг sshd не прошёл проверку"
 	ssh_validate_effective
-	[ "$FILE_CHANGED" = 0 ] || ssh_restart
+	if [ "$FILE_CHANGED" = 1 ] || [ "$SSHD_UNSHADOWED" = 1 ]; then ssh_restart; fi
 }
 
 # keep — порты через пробел, которые работают, пока новый не подтверждён.
@@ -1511,6 +1551,8 @@ txn_restore() {
 		[ "$f" != "$AWG_CONF" ] || awg_changed=1
 	done < "$TXN_DIR/manifest"
 	systemctl daemon-reload >/dev/null 2>&1 || true
+	# Файла Трубы до запуска не было — строки хостера, закомментированные ради него, возвращаются.
+	[ -e "$SSHD_DROPIN" ] || ssh_reshadow
 	( ssh_restart ) || warn "откат: sshd не перезапустился"
 	if [ -e "$TXN_DIR/pipe-active" ] && [ -f "$NFT_FILE" ]; then
 		# Файл define мог остаться от новых правил: прежним он нужен свой.
@@ -2154,6 +2196,7 @@ cmd_uninstall() {
 		systemctl enable --now unbound-resolvconf.service >/dev/null 2>&1 || true
 	fi
 	rm -f "$SSHD_DROPIN"
+	ssh_reshadow
 	ssh_restart
 	say "SSH вернулся к прежним настройкам, порт: $(sshd_ports) (текущая сессия сохранится)"
 	if [ "${UFW_DISABLED:-}" = 1 ] && command -v ufw >/dev/null; then
