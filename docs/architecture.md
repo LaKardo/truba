@@ -987,6 +987,7 @@ truba/
 │  └─ install-vps.sh
 ├─ router/
 │  ├─ VERSIONS               # прошивки, под которые собирается фид: «<дистрибутив> <версия>»
+│  ├─ TARGETS                # платформы, под которые собирается фид: «<target>/<subtarget>»
 │  ├─ awg/SOURCES            # AmneziaWG: awg-openwrt на зафиксированном коммите
 │  ├─ mosdns/SOURCES         # mosdns для прошивок без него (OpenWrt): рецепт на зафиксированном коммите
 │  ├─ truba/                 # пакет: Makefile, files/etc/init.d/truba, files/usr/sbin/truba (CLI),
@@ -1006,7 +1007,7 @@ truba/
 │  └─ vps/                   # shellcheck и функции install-vps.sh
 └─ .github/workflows/
    ├─ tests.yml              # части tests/run.sh параллельно: на PR и перед публикацией фида
-   ├─ build.yml              # матрица прошивок (ImmortalWrt, OpenWrt 25.12.x) × mediatek/filogic, фид
+   ├─ build.yml              # матрица прошивок (ImmortalWrt, OpenWrt 25.12.x) × платформ (router/TARGETS), фид
    ├─ watch-releases.yml     # ежедневно: появилась новая 25.12.x у ImmortalWrt или OpenWrt? → build.yml
    └─ upstream-lists.yml     # ежедневно: свежие geoip/geosite разбираются и работают
 ```
@@ -1015,16 +1016,16 @@ truba/
 
 ### 6.2 `build.yml`
 
-Сборка идёт отдельным заданием на каждую прошивку из `router/VERSIONS` (`immortalwrt 25.12.2`, `openwrt 25.12.6`). От имени дистрибутива зависят только адрес зеркала, имя файла SDK и каталог фида (`/<версия>/` у ImmortalWrt, `/openwrt/<версия>/` у OpenWrt). Всё остальное задание узнаёт из индексов фидов прошивки (`index.json` цели, модулей ядра и фидов её архитектуры): есть `kmod-nft-fullcone` — `truba` собирается с зависимостью от него (`TRUBA_FULLCONE=1`), нет — без неё; нет `mosdns` — он собирается в фид Трубы (каталог `net/mosdns` из фида пакетов ImmortalWrt на коммите из `router/mosdns/SOURCES`, компилятор Go — из фида `packages` SDK) и берётся из опубликованного фида, пока не изменился его отпечаток (`mosdns.json`), как AmneziaWG. После сборки каждая зависимость `truba` и `luci-app-truba` сверяется с этими индексами и индексом фида Трубы: зависимость, которой на Роутере негде взяться, останавливает задание. Шаги ниже — для одной прошивки.
+Сборка идёт отдельным заданием на каждую пару «прошивка из `router/VERSIONS` (`immortalwrt 25.12.2`, `openwrt 25.12.6`) × платформа из `router/TARGETS` (`mediatek/filogic`, `rockchip/armv8`)». От имени дистрибутива и платформы зависят только адрес зеркала, имя файла SDK и каталог фида (`/<версия>/<target>/<subtarget>/` у ImmortalWrt, `/openwrt/<версия>/<target>/<subtarget>/` у OpenWrt); архитектуру пакетов задание берёт из `profiles.json` платформы. Всё остальное задание узнаёт из индексов фидов прошивки (`index.json` цели, модулей ядра и фидов её архитектуры): есть `kmod-nft-fullcone` — `truba` собирается с зависимостью от него (`TRUBA_FULLCONE=1`), нет — без неё; нет `mosdns` — он собирается в фид Трубы (каталог `net/mosdns` из фида пакетов ImmortalWrt на коммите из `router/mosdns/SOURCES`, компилятор Go — из фида `packages` SDK) и берётся из опубликованного фида, пока не изменился его отпечаток (`mosdns.json`), как AmneziaWG. После сборки каждая зависимость `truba` и `luci-app-truba` сверяется с этими индексами и индексом фида Трубы: зависимость, которой на Роутере негде взяться, останавливает задание. Шаги ниже — для одной пары «прошивка × платформа».
 
-1. Скачать ImmortalWrt SDK `25.12.x` для `mediatek/filogic` с `downloads.immortalwrt.org`. Архив хранится в кэше GitHub Actions по контрольной сумме из `sha256sums`: сервер ImmortalWrt бывает медленным, а архив одной версии не меняется.
+1. Скачать SDK прошивки `25.12.x` для платформы задания (`mediatek/filogic`, `rockchip/armv8`) с `downloads.immortalwrt.org` или `downloads.openwrt.org`. Архив хранится в кэше GitHub Actions по контрольной сумме из `sha256sums`: сервер ImmortalWrt бывает медленным, а архив одной версии не меняется.
 2. Решить, собирать ли AmneziaWG. Отпечаток — `router/awg/*` и `AWG_BUILD_REV` в workflow; в опубликованном фиде он лежит в `awg.json` рядом с пакетами. Совпал — `kmod-amneziawg`, `amneziawg-tools`, `luci-proto-amneziawg` берутся из фида этой же версии ImmortalWrt (модуль ядра собран под то же ядро). Полная сборка — при новой версии ImmortalWrt, смене источников AWG или вручную (`full`).
 3. Подключить фиды `base` и `luci` (для полной сборки AmneziaWG ещё `packages` и `awg-openwrt` на зафиксированном коммите) и локальный фид `router/`.
 4. `make package/<пакет>/compile` для нужных пакетов. Зависимости `truba` и `luci-app-truba` записаны в `EXTRA_DEPENDS`: SDK кладёт их в метаданные, но не компилирует (иначе он собирал бы mosdns вместе с Go, curl, openssl, luci-base и выбрасывал). CI сверяет зависимости готовых пакетов с Makefile и падает, если у пакета версия `0` (непереведённый LuCI).
 5. Подписать индекс apk ключом из `secrets.APK_SIGN_KEY`.
-6. Опубликовать в GitHub Pages: `/<версия>/mediatek/filogic/` (`packages.adb` + `.apk` + `awg.json`), публичный ключ — `/keys/truba.pem`. Каталог собранной версии заменяется целиком, в нём только пакеты из индекса; каталоги других версий остаются как были. Публикация ждёт проверок `tests.yml`, которые идут параллельно со сборкой. До публикации собранные пакеты ставятся настоящим `apk add` на стенде ImmortalWrt под procd (`tests/router/upgrade.sh`): чистая установка, а если в опубликованном фиде уже есть `truba` — ещё обновление с неё и повторная установка после удаления. Провал останавливает публикацию.
+6. Опубликовать в GitHub Pages: `/<версия>/<target>/<subtarget>/` (`packages.adb` + `.apk` + `awg.json` + `feed.json`), публичный ключ — `/keys/truba.pem`. Каталог собранной пары «версия × платформа» заменяется целиком, в нём только пакеты из индекса; каталоги других версий и платформ остаются как были. Публикация ждёт проверок `tests.yml`, которые идут параллельно со сборкой. До публикации собранные пакеты ставятся настоящим `apk add` на стенде ImmortalWrt под procd (`tests/router/upgrade.sh`): чистая установка, а если в опубликованном фиде уже есть `truba` — ещё обновление с неё и повторная установка после удаления. Провал останавливает публикацию.
 
-`watch-releases.yml` собирает только выпуски новее последнего опубликованного фида (`/versions.txt`). Поэтому фид прежней версии можно убрать, удалив её каталог из `gh-pages`: заново его не соберут. Вернуть — добавить версию в `router/VERSIONS`.
+`watch-releases.yml` собирает только выпуски новее последнего опубликованного фида (`/versions.txt`; версия попадает туда, если собрана хоть под одну платформу). Поэтому фид прежней версии можно убрать, удалив её каталог из `gh-pages`: заново его не соберут. Вернуть — добавить версию в `router/VERSIONS`. Новый выпуск собирается под все платформы из `router/TARGETS`, если нет фида хоть одной из них. Новая платформа под версии из `router/VERSIONS` собирается при пуше `router/TARGETS` в `main` (или вручную: `build.yml` с `targets`).
 
 Сборку можно проверить на ветке без публикации: `gh workflow run build.yml --ref <ветка> -f publish=false`.
 
@@ -1033,8 +1034,9 @@ truba/
 ```sh
 wget -O /etc/apk/keys/truba.pem https://<user>.github.io/truba/keys/truba.pem
 . /etc/os-release
+. /etc/openwrt_release                         # DISTRIB_TARGET — платформа: mediatek/filogic, rockchip/armv8
 [ "$ID" = openwrt ] && D=openwrt/ || D=          # каталог фида: ImmortalWrt — <версия>/, OpenWrt — openwrt/<версия>/
-echo "https://<user>.github.io/truba/${D}${VERSION}/mediatek/filogic/packages.adb" > /etc/apk/repositories.d/truba.list
+echo "https://<user>.github.io/truba/${D}${VERSION}/${DISTRIB_TARGET}/packages.adb" > /etc/apk/repositories.d/truba.list
 apk update
 apk add kmod-amneziawg amneziawg-tools luci-proto-amneziawg truba luci-app-truba luci-i18n-truba-ru luci-app-upnp
 /etc/init.d/network restart
@@ -1050,7 +1052,7 @@ netifd загружает обработчики протоколов тольк
 - `reinstall.sh` ничего не делает, если `truba` уже установлен. Иначе:
   1. возвращает dnsmasq к значениям из бэкапа Трубы (`/etc/truba/state/dnsmasq.json`), как `truba teardown`. sysupgrade сохраняет `/etc/config/dhcp`, где dnsmasq направлен в mosdns, а mosdns ещё нет: без этого не было бы DNS ни у сети, ни у самого Роутера, и пакеты не скачались бы;
   2. ждёт интернет — пока не резолвится имя фида Трубы из `truba.list` (от дистрибутива прошивки не зависит);
-  3. подставляет в адрес фида `VERSION` и каталог дистрибутива (`ID` из `/etc/os-release`: у OpenWrt — `openwrt/`);
+  3. подставляет в адрес фида `VERSION` и каталог дистрибутива (`ID` из `/etc/os-release`: у OpenWrt — `openwrt/`); каталог платформы остаётся прежним — sysupgrade её не меняет;
   4. `apk update`;
   5. выключает Маршрутизацию на время установки (запомнив прежнее значение): служба стартует посреди `apk add`, а Туннель поднимется только после перезапуска сети (ADR 0019);
   6. ставит модуль ядра, если он собран под эту версию. Если нет — пишет в журнал, что Туннель не поднимется, и как доставить модуль и вернуть Маршрутизацию, когда сборка появится; остальное ставит всё равно (запасного `amneziawg-go` нет: решено не использовать);
@@ -1132,7 +1134,7 @@ netifd загружает обработчики протоколов тольк
 | Метод API | Команда в `/usr/sbin/truba` (модуль в `truba.*`) → метод в `truba-api.uc` → право в ACL `luci-app-truba.json` → вызов в интерфейсе. Проверка `luci` найдёт метод, которого нет в плагине или ACL |
 | Настройка | Запись в `SCHEMA` (`conf.uc`: тип, умолчание, пределы) и опция в `/etc/config/truba` — юнит-тест сверяет их → чтение в `load()` (неверное значение пропускается, ADR 0006) → поле в интерфейсе (`kit.Field` берёт умолчание и пределы из схемы) → строка перевода |
 | Вкладка или блок интерфейса | Представление в `view/truba/` на `truba/ui/app.js` и компонентах `truba/ui/kit.js` (ADR 0017), пункт в `menu.d`; данные и проверки — чистыми функциями в `truba/common.js` (их проверяет `static.mjs` в Node), стили — `truba/ui/style.css`; строки — в `po/templates` и `po/ru`, при отрисовке. Браузер получает строки всех каталогов LuCI разом, и при одинаковом msgid берётся чужой перевод: такой строке нужен контекст — `_('MTU', 'truba')`. Заголовки `menu.d` тема переводит так же, без контекста: заголовку вкладки нужна строка, которой нет в каталогах LuCI («Logs», а не «Log»). Проверка `ui` сверяет строки Трубы с русскими каталогами LuCI на стенде |
-| Другой Роутер (платформа) | Новая пара `target/subtarget` в матрице `build.yml` и каталог фида; пакеты `truba` и `luci-app-truba` от платформы не зависят (`PKGARCH:=all`) |
+| Другой Роутер (платформа) | Строка `target/subtarget` в `router/TARGETS` — `build.yml` соберёт под неё AmneziaWG (и mosdns, где его нет) и опубликует каталог фида, команда установки найдёт его по `DISTRIB_TARGET`; пакеты `truba` и `luci-app-truba` от платформы не зависят (`PKGARCH:=all`) |
 | Новая версия ImmortalWrt или OpenWrt | Сама: `watch-releases.yml` → `build.yml`; вручную — `router/VERSIONS` |
 | Другой дистрибутив прошивки | Строка в `router/VERSIONS`, адрес зеркала и каталог фида в `build.yml` и `watch-releases.yml`, каталог в `reinstall.sh`; чего в его фидах нет, сборка определит сама |
 | IPv6 в Маршрутизации | Отдельное расширение по ADR 0005: IPv6-наборы geoip, IPv6 на Трубе и в Туннеле, NAT66 или /64, метки и перехват DNS для IPv6 |

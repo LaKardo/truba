@@ -13,7 +13,7 @@
 
 ## Решение
 
-- `kmod-amneziawg`, `amneziawg-tools`, `luci-proto-amneziawg`, `truba` и `luci-app-truba` собирает CI репозитория (GitHub Actions + ImmortalWrt SDK для `mediatek/filogic`) и публикует подписанным apk-фидом в GitHub Pages (ветка `gh-pages`) с каталогом под каждую версию ImmortalWrt.
+- `kmod-amneziawg`, `amneziawg-tools`, `luci-proto-amneziawg`, `truba` и `luci-app-truba` собирает CI репозитория (GitHub Actions + ImmortalWrt SDK для `mediatek/filogic`) и публикует подписанным apk-фидом в GitHub Pages (ветка `gh-pages`) с каталогом под каждую версию ImmortalWrt. Позже добавились OpenWrt и платформы из `router/TARGETS` (`rockchip/armv8`): каталог — на каждую пару «прошивка × платформа».
 - Тот же фид собирается и под OpenWrt — её SDK, в отдельном каталоге `/openwrt/<версия>/`: ядра у дистрибутивов разные, а номера выпусков могут совпасть. Прошивки для сборки перечислены в `router/VERSIONS`. Чего в прошивке нет, сборка узнаёт из индексов её фидов: без `kmod-nft-fullcone` пакет `truba` собирается без зависимости от него (ADR 0001), без `mosdns` он собирается в фид Трубы из рецепта, закреплённого в `router/mosdns/SOURCES`. Каждая зависимость `truba` и `luci-app-truba` сверяется с этими индексами и фидом Трубы до публикации.
 - CI каждый день проверяет выход новых версий ImmortalWrt и OpenWrt 25.12.x и собирает под них модуль ядра заранее, до того как Роутер обновится.
 - После sysupgrade пакеты ставит заново `/etc/truba/reinstall.sh` из `/etc/rc.local`. Настройки, ключ фида и сам скрипт сохраняются через `/lib/upgrade/keep.d`.

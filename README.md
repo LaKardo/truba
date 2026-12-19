@@ -39,9 +39,9 @@ AmneziaWG нет в фидах ни ImmortalWrt, ни OpenWrt, а модуль �
    ```
    `APK_SIGN_KEY` — содержимое `truba-feed.pem`, `APK_SIGN_PUB` — содержимое `truba-feed.pub.pem`. Закрытый ключ в репозиторий не кладите.
 3. **Actions → build → Run workflow**. После сборки включите **Settings → Pages → ветка `gh-pages`**. Эта ветка и есть фид: её не удаляют и не правят вручную.
-4. Фид появится по адресу `https://lakardo.github.io/truba/<версия>/mediatek/filogic/packages.adb` (ImmortalWrt) и `https://lakardo.github.io/truba/openwrt/<версия>/mediatek/filogic/packages.adb` (OpenWrt). Каталоги раздельные: ядра у дистрибутивов разные, а номера выпусков могут совпасть.
+4. Фид появится по адресу `https://lakardo.github.io/truba/<версия>/<target>/<subtarget>/packages.adb` (ImmortalWrt) и `https://lakardo.github.io/truba/openwrt/<версия>/<target>/<subtarget>/packages.adb` (OpenWrt), например `…/25.12.2/rockchip/armv8/packages.adb`. Каталоги раздельные: ядра у дистрибутивов и платформ разные, а номера выпусков могут совпасть.
 
-Под какие прошивки собирать — в [router/VERSIONS](router/VERSIONS): строка `<дистрибутив> <версия>`, сейчас `immortalwrt 25.12.2` и `openwrt 25.12.6`. Чем прошивки отличаются, сборка узнаёт из индексов их фидов, а не по имени:
+Под какие прошивки собирать — в [router/VERSIONS](router/VERSIONS): строка `<дистрибутив> <версия>`, сейчас `immortalwrt 25.12.2` и `openwrt 25.12.6`. Под какие платформы — в [router/TARGETS](router/TARGETS): строка `<target>/<subtarget>`, как в `DISTRIB_TARGET` прошивки, сейчас `mediatek/filogic` (Netcraze NC-1812 и другие на MT798x) и `rockchip/armv8` (NanoPi R6S и другие на RK33xx/RK35xx). Сборка идёт на каждую пару «прошивка × платформа». Чем прошивки отличаются, сборка узнаёт из индексов их фидов, а не по имени:
 
 - `kmod-nft-fullcone` есть в ImmortalWrt и нет в OpenWrt. Пакет `truba` зависит от него только там, где он есть;
 - `mosdns` в фидах OpenWrt нет, поэтому под неё он собирается в фид Трубы из рецепта, закреплённого в [router/mosdns/SOURCES](router/mosdns/SOURCES);
@@ -82,16 +82,16 @@ install-vps.sh random-trailers on
 
 Затем на Роутере импортируйте `router.conf` заново: **Службы → Труба → Туннель → Импорт .conf**. Пока флаг у сторон разный, рукопожатие не проходит. Выключается так же: командой `off` и новым импортом. `rotate-keys` включает его сам.
 
-### 3. Роутер (ImmortalWrt или OpenWrt 25.12, Netcraze NC-1812)
+### 3. Роутер (ImmortalWrt или OpenWrt 25.12; mediatek/filogic — Netcraze NC-1812, rockchip/armv8 — NanoPi R6S)
 
 ```bash
 wget -O /etc/apk/keys/truba.pem https://lakardo.github.io/truba/keys/truba.pem
 ```
 ```bash
-. /etc/os-release; [ "$ID" = openwrt ] && D=openwrt/ || D=; echo "https://lakardo.github.io/truba/${D}${VERSION}/mediatek/filogic/packages.adb" > /etc/apk/repositories.d/truba.list
+. /etc/os-release; . /etc/openwrt_release; [ "$ID" = openwrt ] && D=openwrt/ || D=; echo "https://lakardo.github.io/truba/${D}${VERSION}/${DISTRIB_TARGET}/packages.adb" > /etc/apk/repositories.d/truba.list
 ```
 
-Команда одна для обеих прошивок: каталог фида она выбирает по `ID` и `VERSION` из `/etc/os-release` — `<версия>/` у ImmortalWrt и `openwrt/<версия>/` у OpenWrt. Если Роутер перешёл с одной прошивки на другую, выполните её заново: фид прежней прошивки собран под другое ядро.
+Команда одна для обеих прошивок и всех платформ: каталог фида она выбирает по `ID` и `VERSION` из `/etc/os-release` — `<версия>/` у ImmortalWrt и `openwrt/<версия>/` у OpenWrt — и по `DISTRIB_TARGET` из `/etc/openwrt_release` (`mediatek/filogic`, `rockchip/armv8`). Если Роутер перешёл с одной прошивки на другую, выполните её заново: фид прежней прошивки собран под другое ядро. Если вашей платформы нет в `router/TARGETS`, `apk update` не найдёт фид — добавьте её туда и соберите фид.
 
 ```bash
 apk update && apk add kmod-amneziawg amneziawg-tools luci-proto-amneziawg truba luci-app-truba luci-i18n-truba-ru luci-app-upnp

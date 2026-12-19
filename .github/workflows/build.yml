@@ -1,11 +1,12 @@
 name: build
 
 # Сборка пакетов Трубы, AmneziaWG и (где его нет в прошивке) mosdns под ImmortalWrt и OpenWrt
-# (mediatek/filogic) и публикация подписанного apk-фида в GitHub Pages (ADR 0004):
-#   ImmortalWrt — /<версия>/mediatek/filogic/packages.adb
-#   OpenWrt     — /openwrt/<версия>/mediatek/filogic/packages.adb
-# Каталоги раздельные: ядра у дистрибутивов разные (модуль AmneziaWG — под своё), а номера
-# выпусков могут совпасть.
+# на каждой платформе из router/TARGETS (mediatek/filogic, rockchip/armv8) и публикация
+# подписанного apk-фида в GitHub Pages (ADR 0004):
+#   ImmortalWrt — /<версия>/<target>/<subtarget>/packages.adb
+#   OpenWrt     — /openwrt/<версия>/<target>/<subtarget>/packages.adb
+# Каталоги раздельные: ядра у дистрибутивов и платформ разные (модуль AmneziaWG — под своё),
+# архитектура пакетов у платформ тоже своя, а номера выпусков дистрибутивов могут совпасть.
 #
 # Чем прошивки отличаются для сборки, решают не их имена, а индексы их фидов (шаг «Прошивка»):
 # - есть kmod-nft-fullcone — truba получает зависимость от него (TRUBA_FULLCONE=1), нет — не получает;
@@ -40,6 +41,10 @@ on:
         description: 'Прошивки через запятую: openwrt/25.12.6, immortalwrt/25.12.2; версия без имени — ImmortalWrt (пусто — из router/VERSIONS)'
         required: false
         type: string
+      targets:
+        description: 'Платформы через запятую: mediatek/filogic, rockchip/armv8 (пусто — из router/TARGETS)'
+        required: false
+        type: string
       full:
         description: 'Пересобрать и AmneziaWG с mosdns, даже если их источники не менялись'
         type: boolean
@@ -51,6 +56,9 @@ on:
   workflow_call:
     inputs:
       versions:
+        required: false
+        type: string
+      targets:
         required: false
         type: string
       publish:
@@ -66,8 +74,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  TARGET: mediatek
-  SUBTARGET: filogic
   # Поднимите, если меняются шаги сборки AmneziaWG ниже: тогда его пакеты пересоберутся.
   AWG_BUILD_REV: '1'
   # То же для mosdns.
@@ -82,28 +88,40 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
-      targets: ${{ steps.v.outputs.targets }}
+      builds: ${{ steps.v.outputs.builds }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: v
         # Ввод — через окружение, а не подстановкой в текст скрипта: так он остаётся данными.
         env:
           VERSIONS: ${{ inputs.versions }}
+          TARGETS: ${{ inputs.targets }}
         run: |
           set -euo pipefail
           list="$VERSIONS"
           # router/VERSIONS: «<дистрибутив> <версия>» в строке.
           [ -n "$list" ] || list=$(awk '/^[a-z]/ { print $1 "/" $2 }' router/VERSIONS | paste -sd, -)
           # «25.12.2» без имени — ImmortalWrt: так список задавали до появления OpenWrt.
-          targets=$(echo "$list" | tr -d ' ' | jq -R -c 'split(",") | map(select(length > 0))
+          fws=$(echo "$list" | tr -d ' ' | jq -R -c 'split(",") | map(select(length > 0))
             | map(if contains("/") then . else "immortalwrt/" + . end)
             | map(split("/") | { dist: .[0], version: .[1] })')
           # Имя и версия попадают в адреса и пути: только известные дистрибутивы и номер выпуска.
           jq -e 'length > 0 and all(.[]; (.dist == "immortalwrt" or .dist == "openwrt")
-            and (.version | test("^[0-9]+\\.[0-9]+\\.[0-9]+(-rc[0-9]+)?$")))' <<<"$targets" >/dev/null \
+            and (.version | test("^[0-9]+\\.[0-9]+\\.[0-9]+(-rc[0-9]+)?$")))' <<<"$fws" >/dev/null \
             || { echo "::error::неверный список прошивок: $list"; exit 1; }
-          echo "targets=$targets" >> "$GITHUB_OUTPUT"
-          echo "$targets"
+          # router/TARGETS: «<target>/<subtarget>» в строке.
+          tlist="$TARGETS"
+          [ -n "$tlist" ] || tlist=$(grep -E '^[a-z0-9]' router/TARGETS | paste -sd, -)
+          plats=$(echo "$tlist" | tr -d ' ' | jq -R -c 'split(",") | map(select(length > 0)) | unique
+            | map(split("/") | { target: .[0], subtarget: .[1] })')
+          # Платформа тоже попадает в адреса и пути: только имена каталогов targets/ прошивки.
+          jq -e 'length > 0 and all(.[]; (.target // "" | test("^[a-z0-9][a-z0-9_-]*$"))
+            and (.subtarget // "" | test("^[a-z0-9][a-z0-9_-]*$")))' <<<"$plats" >/dev/null \
+            || { echo "::error::неверный список платформ: $tlist"; exit 1; }
+          # Задание сборки — на каждую пару «прошивка × платформа».
+          builds=$(jq -c -n --argjson f "$fws" --argjson p "$plats" '[ $f[] as $a | $p[] as $b | $a + $b ]')
+          echo "builds=$builds" >> "$GITHUB_OUTPUT"
+          jq -r '.[] | "\(.dist) \(.version) \(.target)/\(.subtarget)"' <<<"$builds"
 
   build:
     # Тесты не ждём: тот же код проверен на PR. Без них фид не опубликует deploy.
@@ -114,18 +132,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJson(needs.matrix.outputs.targets) }}
-    # Дистрибутив, версия и имя файла SDK попадают в скрипты через окружение, а не подстановкой
-    # в их текст: так они остаются данными, даже если в списке выпусков окажется что-то чужое.
+        include: ${{ fromJson(needs.matrix.outputs.builds) }}
+    # Дистрибутив, версия, платформа и имя файла SDK попадают в скрипты через окружение, а не
+    # подстановкой в их текст: так они остаются данными, даже если в списке окажется что-то чужое.
     env:
       DIST: ${{ matrix.dist }}
       FW_VERSION: ${{ matrix.version }}
+      TARGET: ${{ matrix.target }}
+      SUBTARGET: ${{ matrix.subtarget }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Всё, что зависит от дистрибутива: откуда качать и куда класть фид — по имени, а чего в
-      # прошивке нет — по индексам её фидов (те же, из которых пакеты ставит apk на Роутере).
-      - name: Прошивка ${{ matrix.dist }} ${{ matrix.version }} — адреса и состав фидов
+      # Всё, что зависит от дистрибутива и платформы: откуда качать и куда класть фид — по имени,
+      # а чего в прошивке нет — по индексам её фидов (те же, из которых пакеты ставит apk на Роутере).
+      - name: Прошивка ${{ matrix.dist }} ${{ matrix.version }} ${{ matrix.target }}/${{ matrix.subtarget }} — адреса и состав фидов
         run: |
           set -euo pipefail
           case "$DIST" in
@@ -161,7 +181,7 @@ jobs:
             echo "TRUBA_FULLCONE=$fullcone"
             echo "BUILD_MOSDNS=$build_mosdns"
           } >> "$GITHUB_ENV"
-          echo "$DIST $FW_VERSION ($arch, $(wc -l < fw/packages.txt) пакетов в фидах): kmod-nft-fullcone — $([ "$fullcone" = 1 ] && echo есть || echo 'нет, truba без Full cone'); mosdns — $([ "$build_mosdns" = true ] && echo 'нет, собирается в фид Трубы' || echo есть)"
+          echo "$DIST $FW_VERSION $TARGET/$SUBTARGET ($arch, $(wc -l < fw/packages.txt) пакетов в фидах): kmod-nft-fullcone — $([ "$fullcone" = 1 ] && echo есть || echo 'нет, truba без Full cone'); mosdns — $([ "$build_mosdns" = true ] && echo 'нет, собирается в фид Трубы' || echo есть)"
 
       # Пакеты AmneziaWG меняются, только когда меняются их источники, шаги сборки (AWG_BUILD_REV)
       # или версия прошивки (а с ней ядро). Иначе берём их из опубликованного фида этой же
@@ -211,7 +231,7 @@ jobs:
           sudo apt-get install -y -qq build-essential clang flex bison g++ gawk gcc-multilib gettext git \
             libncurses-dev libssl-dev python3-setuptools rsync swig unzip zlib1g-dev file wget zstd
 
-      - name: SDK ${{ matrix.dist }} ${{ matrix.version }} — какой файл
+      - name: SDK ${{ matrix.dist }} ${{ matrix.version }} ${{ matrix.target }}/${{ matrix.subtarget }} — какой файл
         id: sdk
         run: |
           set -euo pipefail
@@ -229,7 +249,7 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ steps.sdk.outputs.file }}
-          key: sdk-${{ matrix.dist }}-${{ matrix.version }}-${{ steps.sdk.outputs.sha256 }}
+          key: sdk-${{ matrix.dist }}-${{ matrix.version }}-${{ matrix.target }}-${{ matrix.subtarget }}-${{ steps.sdk.outputs.sha256 }}
 
       - name: Скачать SDK
         if: steps.sdk-cache.outputs.cache-hit != 'true'
@@ -252,7 +272,7 @@ jobs:
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ steps.sdk.outputs.file }}
-          key: sdk-${{ matrix.dist }}-${{ matrix.version }}-${{ steps.sdk.outputs.sha256 }}
+          key: sdk-${{ matrix.dist }}-${{ matrix.version }}-${{ matrix.target }}-${{ matrix.subtarget }}-${{ steps.sdk.outputs.sha256 }}
 
       - name: Кэш исходников и компилятора SDK
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -497,7 +517,7 @@ jobs:
               || { echo "::error::в фиде есть truba $prev, но файл не скачался"; exit 1; }
             echo "прежняя версия: truba $prev"
           else
-            echo "::warning::в опубликованном фиде $DIST $FW_VERSION нет truba — случаи обновления пропущены"
+            echo "::warning::в опубликованном фиде $DIST $FW_VERSION $TARGET/$SUBTARGET нет truba — случаи обновления пропущены"
           fi
           rm -f "$old/packages.adb"
 
@@ -544,7 +564,7 @@ jobs:
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: feed-${{ matrix.dist }}-${{ matrix.version }}
+          name: feed-${{ matrix.dist }}-${{ matrix.version }}-${{ matrix.target }}-${{ matrix.subtarget }}
           path: publish/
           if-no-files-found: error
 
@@ -552,7 +572,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: build-logs-${{ matrix.dist }}-${{ matrix.version }}
+          name: build-logs-${{ matrix.dist }}-${{ matrix.version }}-${{ matrix.target }}-${{ matrix.subtarget }}
           path: sdk/logs/
           if-no-files-found: ignore
 
@@ -580,23 +600,27 @@ jobs:
           pattern: feed-*
           merge-multiple: true
       # Каталог собранной версии заменяется целиком: в нём остаются только пакеты из её индекса,
-      # прежние ревизии не копятся. Каталоги других версий и другого дистрибутива не трогаем.
+      # прежние ревизии не копятся. Каталоги других версий, платформ и дистрибутива не трогаем.
+      # Каталог фида — тот, где лежит feed.json (шаг «Каталог фида»).
       - name: Новые фиды вместо прежних
         run: |
           set -euo pipefail
           cd feeds
-          for d in */mediatek/filogic openwrt/*/mediatek/filogic; do
-            [ -d "$d" ] || continue
+          dirs=$(find . -name feed.json -printf '%h\n' | sed 's#^\./##' | sort)
+          [ -n "$dirs" ] || { echo "::error::в артефактах нет ни одного фида"; exit 1; }
+          for d in $dirs; do
+            echo "$d"
             rm -rf "../site/$d"
           done
           cp -a . ../site/
-      # ImmortalWrt — номер версии в строке, как и прежде; OpenWrt — «openwrt/<версия>».
+      # Версия попадает в индекс, если под неё собрана хоть одна платформа. ImmortalWrt — номер
+      # версии в строке, как и прежде; OpenWrt — «openwrt/<версия>».
       - name: Индекс версий
         run: |
           cd site
           {
-            ls -d [0-9]*/mediatek/filogic 2>/dev/null | cut -d/ -f1 | sort -V
-            ls -d openwrt/[0-9]*/mediatek/filogic 2>/dev/null | cut -d/ -f1,2 | sort -V
+            ls -d [0-9]*/*/*/ 2>/dev/null | cut -d/ -f1 | sort -uV
+            ls -d openwrt/[0-9]*/*/*/ 2>/dev/null | cut -d/ -f1,2 | sort -uV
           } > versions.txt
           cat versions.txt
       - uses: peaceiris/actions-gh-pages@84c30a85c19949d7eee79c4ff27748b70285e453 # v4.1.0

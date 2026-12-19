@@ -1,0 +1,5 @@
+# Платформы Роутера, под которые собирается фид: «<target>/<subtarget>» прошивки, по одной в строке.
+# Каждая собирается под каждую прошивку из router/VERSIONS (.github/workflows/build.yml).
+# Каталог фида на Роутере берётся из DISTRIB_TARGET в /etc/openwrt_release.
+mediatek/filogic
+rockchip/armv8

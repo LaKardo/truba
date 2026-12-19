@@ -17,11 +17,14 @@ jobs:
     outputs:
       missing: ${{ steps.c.outputs.missing }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: c
         run: |
           set -euo pipefail
           site="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}"
           published=$(curl -fsSL "$site/versions.txt" 2>/dev/null || true)
+          # Платформы — router/TARGETS: выпуск считается собранным, когда есть фид каждой из них.
+          targets=$(grep -E '^[a-z0-9]' router/TARGETS)
           missing=""
           # Каталог фида и строка versions.txt: ImmortalWrt — «<версия>», OpenWrt — «openwrt/<версия>».
           for dist in immortalwrt openwrt; do
@@ -41,9 +44,13 @@ jobs:
               if printf '%s\n' "$v" "$newest" | sort -VC; then
                 continue
               fi
-              if ! curl -fsI "$site/$pre$v/mediatek/filogic/packages.adb" >/dev/null 2>&1; then
-                missing="${missing:+$missing,}$dist/$v"
-              fi
+              # Не хватает фида хоть одной платформы — выпуск собирается под все из router/TARGETS.
+              for t in $targets; do
+                if ! curl -fsI "$site/$pre$v/$t/packages.adb" >/dev/null 2>&1; then
+                  missing="${missing:+$missing,}$dist/$v"
+                  break
+                fi
+              done
             done
           done
           echo "Нет сборки для: ${missing:-—}"
