@@ -1,0 +1,87 @@
+Package: amneziawg-tools
+Version: 3.1.20260812-r1
+Depends: ip, libc
+Provides: amneziawg-tools-any
+Source: /home/runner/work/truba/truba/feed-src/amneziawg-tools
+License: GPL-2.0
+URL: https://amnezia.org/
+Maintainer: Amnezia Admin <admin@amnezia.org>
+Architecture: aarch64_generic
+Installed-Size: 79728
+Description: Amnezia VPN — simple and free app to run a self-hosted VPN with high privacy requirements. This package provides the userspace control program for AmneziaWG, `awg`, a netifd protocol helper, and a re-resolve watchdog script.
+
+Package: kmod-amneziawg
+Version: 6.12.122.3.1.20260906-r1
+Depends: kernel=6.12.122~4efc194b1e2204eb1f0d7a0bab8995dc-r1, kmod-crypto-lib-chacha20poly1305, kmod-crypto-lib-curve25519, kmod-udptunnel4, kmod-udptunnel6
+Provides: kmod-amneziawg-any
+Source: /home/runner/work/truba/truba/feed-src/kmod-amneziawg
+Architecture: aarch64_generic
+Installed-Size: 116667
+Description: AmneziaWG VPN Kernel Module
+
+Package: luci-app-truba
+Version: 1.2.0-r13
+Depends: libc, luci-base>=0, truba>=1.2.0-r8
+Provides: luci-app-truba-any
+Source: /home/runner/work/truba/truba/feed-src/luci-app-truba
+License: Apache-2.0
+URL: https://github.com/openwrt/luci
+Maintainer: OpenWrt LuCI community
+Architecture: all
+Installed-Size: 346486
+Description: LuCI interface for Truba
+
+Package: luci-i18n-amneziawg-ru
+Version: 3.1.0-r1
+Depends: libc, luci-proto-amneziawg
+Provides: luci-i18n-amneziawg-ru-any
+Source: /home/runner/work/truba/truba/feed-src/luci-proto-amneziawg
+License: Apache-2.0
+Architecture: all
+Installed-Size: 10036
+Description: Translation for luci-proto-amneziawg - Русский (Russian)
+
+Package: luci-i18n-truba-ru
+Version: 1.2.0-r13
+Depends: libc, luci-app-truba
+Provides: luci-i18n-truba-ru-any
+Source: /home/runner/work/truba/truba/feed-src/luci-app-truba
+License: Apache-2.0
+Architecture: all
+Installed-Size: 34603
+Description: Translation for luci-app-truba - Русский (Russian)
+
+Package: luci-proto-amneziawg
+Version: 3.1.0-r1
+Depends: amneziawg-tools, libc, luci-lib-uqr, resolveip, ucode
+Provides: luci-proto-amneziawg-any
+Source: /home/runner/work/truba/truba/feed-src/luci-proto-amneziawg
+License: Apache-2.0
+URL: https://github.com/openwrt/luci
+Maintainer: OpenWrt LuCI community
+Architecture: all
+Installed-Size: 88305
+Description: Provides support and Web UI for AmneziaWG VPN
+
+Package: mosdns
+Version: 5.3.3-r1
+Depends: ca-bundle, libc
+Provides: mosdns-any, mosdns-neo=5.3.3-r1
+Source: /home/runner/work/truba/truba/feed-src/mosdns
+License: GPL-3.0
+URL: https://github.com/IrineSistiana/mosdns
+Maintainer: Tianling Shen <cnsztl@immortalwrt.org>
+Architecture: aarch64_generic
+Installed-Size: 17566079
+Description: A plug-in DNS forwarder/splitter
+
+Package: truba
+Version: 1.2.0-r13
+Depends: amneziawg-tools>=0, curl>=0, ip-full>=0, kmod-nft-socket>=0, libc, mosdns>=0, rpcd-mod-ucode>=0, ucode>=0, ucode-mod-fs>=0, ucode-mod-math>=0, ucode-mod-socket>=0, ucode-mod-ubus>=0, ucode-mod-uci>=0, ucode-mod-uloop>=0
+Provides: truba-any
+Source: /home/runner/work/truba/truba/feed-src/truba
+License: Apache-2.0
+Architecture: all
+Installed-Size: 305508
+Description: Routes the home network through an AmneziaWG tunnel to your own VPS, which forwards its whole public IP to the router (full cone NAT where the firmware has it). Traffic is classified by geoip.dat/geosite.dat from kirilllavrov/*-builder, used unchanged, via mosdns + nftables sets and policy routing.
+
